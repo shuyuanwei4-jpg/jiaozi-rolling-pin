@@ -15,6 +15,8 @@
 }
 
 * { box-sizing: border-box; }
+:root { --selection-color: #FFF600; }
+::selection { background-color: var(--selection-color); color: #111; }
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #fff; }
 #scene {
   position: relative;
@@ -64,6 +66,8 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
   color: #111;
   text-decoration: none;
   pointer-events: auto;
+  -webkit-user-select: text;
+  user-select: text;
   transform-origin: center;
 }
 .phrase:lang(zh) { font: 300 clamp(17px, 1.7vw, 25px)/1.2 "PuHuiTi", "Microsoft YaHei", sans-serif; color: #383838; }
@@ -85,7 +89,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 #beat { right: calc(max(14px, env(safe-area-inset-right)) + 46px); }
 #beat[aria-pressed="true"] .beat-off { display: none; }
 @media (max-width: 640px) { #pin { width: min(94vw, 116dvh, 800px); } }
-button:focus-visible, a:focus-visible { outline: 2px solid #074dff; outline-offset: 2px; }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--selection-color); outline-offset: 2px; }
 #scene:focus { outline: none; }
-#scene:focus-visible { outline: 2px solid #074dff; outline-offset: -3px; }
+#scene:focus-visible { outline: 2px solid var(--selection-color); outline-offset: -3px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

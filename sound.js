@@ -10,7 +10,14 @@ const score = [
 ].flat();
 
 let audio, wave, noteIndex = 0;
-let beatEnabled = true, rollLevel = 0, rollRate = 1, idleRollTimer;
+let beatEnabled = null, beatState = "off", rollLevel = 0, rollRate = 1, idleRollTimer;
+export const beatPlayback = new EventTarget();
+
+function reportBeat(state) {
+  if (beatState === state) return;
+  beatState = state;
+  beatPlayback.dispatchEvent(new CustomEvent("change", { detail: state }));
+}
 
 // The roller is cut from the supplied field recording. The beat is an original
 // eight-bar loop at 80 BPM, with a soft drum, brushed shaker and muted bass.
@@ -33,7 +40,9 @@ function loadClip(clip) {
     const bytes = (await clip.bytes) || await fetchClip(clip);
     clip.buffer = await audio.decodeAudioData(bytes);
     if (!document.hidden) updateMix();
-  })().catch(() => {}).finally(() => { clip.bytes = null; clip.loading = null; });
+  })().catch(() => {
+    if (clip === beat && beatEnabled && !document.hidden) reportBeat("error");
+  }).finally(() => { clip.bytes = null; clip.loading = null; });
 }
 
 function updateLevel(clip, level, attack, release, rate = 1) {
@@ -68,24 +77,40 @@ function updateLevel(clip, level, attack, release, rate = 1) {
 
 function updateMix() {
   updateLevel(roller, rollLevel, .023, .052, rollRate);
-  updateLevel(beat, beatEnabled ? .39 : 0, .18, .07);
+  const playing = beatEnabled && audio.state === "running" && !document.hidden;
+  updateLevel(beat, playing ? .39 : 0, .18, .07);
+  if (!beatEnabled || document.hidden) reportBeat("off");
+  else if (playing && beat.source) reportBeat("playing");
 }
 
 export function activateAudio() {
   const Audio = window.AudioContext || window.webkitAudioContext;
-  if (!Audio || document.hidden) return;
-  audio ??= new Audio();
-  if (audio.state !== "running") audio.resume().catch(() => {});
+  if (document.hidden) return;
+  beatEnabled ??= true;
+  if (!Audio) { if (beatEnabled) reportBeat("error"); return; }
+  if (!audio) {
+    audio = new Audio();
+    audio.addEventListener("statechange", () => {
+      if (audio.state === "running") updateMix();
+      else if (beatEnabled && !document.hidden) reportBeat("error");
+    });
+  }
+  if (beatEnabled && beatState !== "playing") reportBeat("loading");
+  if (audio.state !== "running") audio.resume().then(updateMix, () => {
+    if (beatEnabled && !document.hidden) reportBeat("error");
+  });
   loadClip(roller);
   if (beatEnabled) loadClip(beat);
   updateMix();
 }
 
-export function setBeatEnabled(enabled) {
-  beatEnabled = Boolean(enabled);
-  if (!audio || document.hidden) return;
-  if (beatEnabled) loadClip(beat);
-  updateLevel(beat, beatEnabled ? .39 : 0, .18, .07);
+export function toggleBeat() {
+  beatEnabled = beatState !== "playing" && beatState !== "loading";
+  if (beatEnabled) activateAudio();
+  else {
+    reportBeat("off");
+    updateLevel(beat, 0, .18, .07);
+  }
 }
 
 export function setRollingSpeed(pixelsPerSecond) {
@@ -102,6 +127,7 @@ export function setRollingSpeed(pixelsPerSecond) {
 document.addEventListener("visibilitychange", () => {
   if (!audio) return;
   if (document.hidden) {
+    reportBeat("off");
     setRollingSpeed(0);
     for (const clip of [roller, beat]) {
       clearTimeout(clip.stopTimer);

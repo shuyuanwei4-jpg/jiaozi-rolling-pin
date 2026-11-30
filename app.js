@@ -2,7 +2,7 @@ import { startScene } from "./scene.js";
 import { createDumplings } from "./models.js";
 import { initPinArt } from "./pin-visual.js";
 import { nextPhrase } from "./phrases.js";
-import { activateAudio, playNote, setBeatEnabled, setRollingSpeed } from "./sound.js";
+import { activateAudio, beatPlayback, playNote, toggleBeat, setRollingSpeed } from "./sound.js";
 import { monitorFrameRate } from "./refresh.js";
 
 const scene = document.querySelector("#scene");
@@ -18,12 +18,14 @@ function beginSound(event) {
 scene.addEventListener("pointerdown", beginSound, { capture: true });
 scene.addEventListener("click", beginSound, { capture: true });
 scene.addEventListener("keydown", beginSound, { capture: true });
-beatButton.addEventListener("click", () => {
-  const enabled = beatButton.getAttribute("aria-pressed") !== "true";
-  beatButton.setAttribute("aria-pressed", String(enabled));
-  beatButton.title = enabled ? "关闭背景节拍" : "开启背景节拍";
-  setBeatEnabled(enabled);
-  if (enabled) activateAudio();
+beatButton.addEventListener("click", toggleBeat);
+beatPlayback.addEventListener("change", ({ detail: state }) => {
+  beatButton.setAttribute("aria-pressed", String(state === "playing"));
+  beatButton.setAttribute("aria-busy", String(state === "loading"));
+  beatButton.title = {
+    off: "开启背景音乐", loading: "正在加载音乐，点击取消",
+    playing: "关闭背景音乐", error: "播放失败，点击重试",
+  }[state];
 });
 
 document.querySelector("#refresh").addEventListener("click", () => location.reload());
