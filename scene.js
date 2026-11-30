@@ -18,6 +18,46 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
   const fixed = { isStatic: true, friction: .48, restitution: .12 };
   const material = { friction: .48, frictionStatic: .65, restitution: .16, frictionAir: .008, sleepThreshold: 45 };
 
+  function makeTextItem(text, lang, href, fragment = false) {
+    const element = document.createElement('a');
+    element.className = fragment ? 'phrase fragment' : 'phrase';
+    element.lang = lang;
+    element.href = href;
+    element.target = '_blank';
+    element.rel = 'noopener noreferrer';
+    element.draggable = false;
+    element.textContent = text;
+    itemsLayer.append(element);
+    const w = Math.max(2, element.offsetWidth), h = Math.max(2, element.offsetHeight);
+    const item = { element, w, h, fragment, body: Bodies.rectangle(0, 0, w, h, material) };
+    phraseBodies.set(element, item);
+    measurePhrases.observe(element);
+    return item;
+  }
+
+  function addItem(item) {
+    items.push(item);
+    Composite.add(engine.world, item.body);
+    showItem(item);
+  }
+
+  function splitForRolling(text) {
+    const pieces = [];
+    // Keep punctuation with its word or character, including umlauts, percentages
+    // and contractions in the source comments.
+    const words = /(?:\p{Script=Han}\p{M}*|[\p{Script=Latin}\p{N}][\p{Script=Latin}\p{N}\p{M}]*(?:['’‑–-][\p{Script=Latin}\p{N}\p{M}]+)*)/gu;
+    for (const match of text.matchAll(words)) {
+      const last = pieces.at(-1);
+      if (last) last.end = match.index;
+      pieces.push({ start: last ? match.index : 0, end: text.length });
+    }
+    return pieces.map(({ start, end }) => {
+      const value = text.slice(start, end);
+      return { text: value.trim(), start: start + value.length - value.trimStart().length,
+        end: start + value.trimEnd().length };
+    });
+  }
+
   function showItem(item) {
     const { x, y } = item.body.position;
     const angle = item.body.angle;
@@ -79,7 +119,7 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     roll = null;
     pinWidth = Math.min(width * (width <= 640 ? .76 : .58), height * .95, 560);
     pin.style.width = pinWidth + 'px';
-    pin.style.height = (pinWidth * 118 / 722) + 'px';
+    pin.style.height = (pinWidth * 320 / 2124) + 'px';
     pin.style.transform = `translate(-50%,-50%) rotate(${PIN_ANGLE}rad)`;
     for (const body of [...walls, ...pinParts.map(part => part.body)]) Composite.remove(engine.world, body);
     walls = [
@@ -88,7 +128,7 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
       Bodies.rectangle(width + 40, 0, 80, height * 4, fixed),
     ];
     // The thick drum and the thinner through-shaft follow the photograph's silhouette.
-    pinParts = [[.553, .152, -.023], [.98, .06, 0]].map(([length, diameter, offset]) => ({
+    pinParts = [[.57, .15, -.005], [.99, .064, 0]].map(([length, diameter, offset]) => ({
       offset: offset * pinWidth,
       body: Bodies.rectangle(0, 0, length * pinWidth, diameter * pinWidth, {
         ...fixed, angle: PIN_ANGLE, chamfer: { radius: pinWidth * .018 },
@@ -122,19 +162,7 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
       item = { body: Bodies.circle(0, 0, size * .46, material), model: makeDumpling(size) };
     } else {
       const { text, lang, href } = nextPhrase();
-      const element = document.createElement('a');
-      element.className = 'phrase';
-      element.lang = lang;
-      element.href = href;
-      element.target = '_blank';
-      element.rel = 'noopener noreferrer';
-      element.draggable = false;
-      element.textContent = text;
-      itemsLayer.append(element);
-      const w = Math.max(2, element.offsetWidth), h = Math.max(2, element.offsetHeight);
-      item = { element, w, h, body: Bodies.rectangle(0, 0, w, h, material) };
-      phraseBodies.set(element, item);
-      measurePhrases.observe(element);
+      item = makeTextItem(text, lang, href);
     }
     const { body } = item;
     const halfW = body.bounds.max.x, halfH = body.bounds.max.y;
@@ -147,9 +175,7 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     for (const { body: other } of occupied) y = Math.min(y, other.bounds.min.y - halfH - 3);
     Body.setPosition(body, { x, y });
     Body.setVelocity(body, { x: 0, y: 1.8 });
-    items.push(item);
-    Composite.add(engine.world, body);
-    showItem(item);
+    addItem(item);
   }
 
   function wakeTouchingPin() {
@@ -164,7 +190,55 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     }
   }
 
-  function movePin(targetX, targetY, elapsedMs = stepMs) {
+  // Measure the ranges in the original line, then launch each from its own place on it.
+  function scatter(index, item, nx, ny) {
+    const { element, body } = item;
+    const pieces = splitForRolling(element.textContent);
+    if (pieces.length < 2) {
+      item.fragment = true;
+      return false;
+    }
+    element.style.transform = 'none';
+    const left = element.getBoundingClientRect().left, range = document.createRange();
+    const offsets = pieces.map(piece => {
+      range.setStart(element.firstChild, piece.start);
+      range.setEnd(element.firstChild, piece.end);
+      const rect = range.getBoundingClientRect();
+      return rect.left - left + rect.width / 2 - item.w / 2;
+    });
+    measurePhrases.unobserve(element);
+    phraseBodies.delete(element);
+    items.splice(index, 1);
+    Composite.remove(engine.world, body);
+    element.remove();
+
+    const cos = Math.cos(body.angle), sin = Math.sin(body.angle);
+    for (const [i, piece] of pieces.entries()) {
+      const child = makeTextItem(piece.text, element.lang, element.href, true);
+      const side = 2 * i / (pieces.length - 1) - 1;
+      Body.setPosition(child.body, {
+        x: body.position.x + offsets[i] * cos,
+        y: body.position.y + offsets[i] * sin,
+      });
+      Body.setAngle(child.body, body.angle);
+      const push = 5 + Math.random() * 3, fan = side * 6;
+      let vx = body.velocity.x * .35 + nx * push - ny * fan;
+      let vy = body.velocity.y * .35 + ny * push + nx * fan - 3;
+      // Leave room to fan out when the roller catches a pile against a wall.
+      if (child.body.position.x < 60) vx = Math.abs(vx);
+      if (child.body.position.x > width - 60) vx = -Math.abs(vx);
+      if (child.body.position.y > height - 75) vy = Math.min(vy, -6 - Math.random() * 4);
+      Body.setVelocity(child.body, {
+        x: vx, y: vy,
+      });
+      Body.setAngularVelocity(child.body, side * .12 + (Math.random() - .5) * .08);
+      keepInside(child.body);
+      addItem(child);
+    }
+    return true;
+  }
+
+  function movePin(targetX, targetY, elapsedMs = stepMs, breakPhrases = false) {
     const margin = Math.min(18, pinWidth * .10);
     const toX = clamp(targetX, margin, width - margin), toY = clamp(targetY, margin, height - margin);
     const dx = toX - pinX, dy = toY - pinY, distance = Math.hypot(dx, dy);
@@ -180,7 +254,8 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
       pinY += sy;
       placePinParts();
       for (const { body: solid } of pinParts) {
-        for (const item of items) {
+        for (let index = items.length - 1; index >= 0; index--) {
+          const item = items[index];
           const { body } = item;
           if (!Bounds.overlaps(solid.bounds, body.bounds)) continue;
           const contact = Collision.collides(solid, body);
@@ -189,6 +264,10 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
           // Matter's normal points from bodyB to bodyA, in sorted id order.
           const sign = contact.bodyA === body ? 1 : -1;
           const nx = contact.normal.x * sign, ny = contact.normal.y * sign;
+          if (breakPhrases && item.element && !item.fragment && scatter(index, item, nx, ny)) {
+            displaced.delete(item);
+            continue;
+          }
           Body.translate(body, { x: nx * (contact.depth + .25), y: ny * (contact.depth + .25) });
           const impulse = Math.min(13, Math.max(0, (nx * dx + ny * dy) / distance) * speed);
           const along = Body.getVelocity(body);
@@ -219,6 +298,9 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
 
   pin.addEventListener('pointerdown', event => {
     if (drag || !event.isPrimary || event.button !== 0) return;
+    event.preventDefault();
+    pin.focus({ preventScroll: true });
+    scene.dataset.dragging = '';
     drag = { id: event.pointerId, x: event.clientX, y: event.clientY, pinX, pinY, time: event.timeStamp, moved: false };
     roll = null;
     pin.setPointerCapture(event.pointerId);
@@ -236,9 +318,11 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     followPointer(event);
     if (!drag.moved) tapRoll();
     drag = null;
+    delete scene.dataset.dragging;
   });
-  pin.addEventListener('lostpointercapture', () => { drag = null; });
-  pin.addEventListener('pointercancel', () => { drag = null; });
+  function cancelDrag() { drag = null; delete scene.dataset.dragging; }
+  pin.addEventListener('lostpointercapture', cancelDrag);
+  pin.addEventListener('pointercancel', cancelDrag);
   pin.addEventListener('click', event => { if (!event.detail) tapRoll(); });
   pin.addEventListener('keydown', event => {
     const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -265,7 +349,7 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     if (roll) {
       const t = clamp((timestamp - roll.start) / 440, 0, 1);
       const progress = 1 - (1 - t) ** 3;
-      movePin(roll.x + progress * roll.dx, roll.y + progress * roll.dy, elapsed);
+      movePin(roll.x + progress * roll.dx, roll.y + progress * roll.dy, elapsed, true);
       if (t >= 1) roll = null;
     }
     accumulator = Math.min(accumulator + elapsed, 4 * stepMs);
@@ -280,7 +364,8 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
   document.addEventListener('visibilitychange', () => {
     cancelAnimationFrame(frameId);
     previousTime = accumulator = 0;
-    drag = roll = null;
+    cancelDrag();
+    roll = null;
     if (!document.hidden) frameId = requestAnimationFrame(frame);
   });
   resize();

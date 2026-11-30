@@ -1,9 +1,19 @@
-// Each dumpling shares one mesh and material. The initial image is a render of that same mesh.
-const posterUrl = new URL('./assets/shrimp-dumpling.webp', import.meta.url).href;
-const modelUrl = new URL('./assets/shrimp-dumpling.glb', import.meta.url).href;
+import { dumplingCatalog } from './dumpling-catalog.js';
+
+// A shuffled deck gives every species one turn before the next set of fifteen.
+function shuffledSpecies(species) {
+  const deck = [...species];
+  for (let i = deck.length - 1; i > 0; i--) {
+    const other = Math.floor(Math.random() * (i + 1));
+    [deck[i], deck[other]] = [deck[other], deck[i]];
+  }
+  return deck;
+}
 
 export function createDumplings(canvas) {
-  const items = new Set();
+  const species = dumplingCatalog.map(entry => ({
+    ...entry, items: new Set(), batches: [], capacity: 0, loading: null,
+  }));
   const posters = document.createElement('div');
   posters.setAttribute('aria-hidden', 'true');
   Object.assign(posters.style, {
@@ -12,132 +22,132 @@ export function createDumplings(canvas) {
   });
   canvas.after(posters);
 
-  let drawModels;
-  let loading = false;
-  let dirty = false;
-  let width = 0;
-  let height = 0;
-  const resize = new ResizeObserver(() => {
+  let deck = [];
+  let graphics;
+  let initializing;
+  let posterOnly = false;
+  let dirty = true;
+  let width = 0, height = 0;
+  new ResizeObserver(() => {
     width = canvas.clientWidth;
     height = canvas.clientHeight;
     dirty = true;
-  });
-  resize.observe(canvas);
+  }).observe(canvas);
 
   function placePoster(item) {
     if (!item.poster) {
       const image = new Image();
       image.alt = '';
       image.draggable = false;
-      image.src = posterUrl;
+      image.src = item.species.poster;
       Object.assign(image.style, {
-        position: 'absolute', top: '0', left: '0', width: `${item.size}px`, height: `${item.size}px`,
+        position: 'absolute', left: '0', top: '0',
+        width: item.size + 'px', height: item.size + 'px', objectFit: 'contain',
       });
       posters.append(image);
       item.poster = image;
     }
-    item.poster.style.transform = `translate3d(${item.x - item.size / 2}px, ${item.y - item.size / 2}px, 0) rotate(${item.angle}rad)`;
+    item.poster.style.transform = `translate3d(${item.x - item.size / 2}px,${item.y - item.size / 2}px,0) rotate(${item.angle}rad)`;
   }
 
   function usePosters() {
-    drawModels = null;
+    posterOnly = true;
     canvas.style.visibility = 'hidden';
-    for (const item of items) placePoster(item);
+    for (const variety of species) {
+      for (const item of variety.items) placePoster(item);
+    }
   }
   canvas.addEventListener('webglcontextlost', usePosters);
 
-  async function loadModels() {
-    loading = true;
-    try {
-      const gl = canvas.getContext('webgl2', {alpha: true, antialias: true, powerPreference: 'low-power'});
-      if (!gl) return;
-      const THREE = await import('./vendor/three-model.min.js');
-      const {scene: model} = await new THREE.GLTFLoader().loadAsync(modelUrl);
-      if (gl.isContextLost()) return;
-      const renderer = new THREE.WebGLRenderer({canvas, context: gl, alpha: true, antialias: true});
-      renderer.setClearColor(0, 0);
-      renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
-      const source = model.getObjectByProperty('isMesh', true);
-      const geometry = source.geometry;
-      geometry.center();
-      geometry.rotateY(-0.44);
-      geometry.rotateX(0.48);
-      geometry.center();
-      const bounds = geometry.boundingBox.getSize(new THREE.Vector3());
-      const span = Math.max(bounds.x, bounds.y);
-      const scene = new THREE.Scene();
-      const camera = new THREE.OrthographicCamera(0, 1, 0, -1, 1, 2000);
-      camera.position.z = 600;
-      scene.add(new THREE.HemisphereLight(0xfff8ea, 0xae9784, 2.15));
-      const key = new THREE.DirectionalLight(0xfff5e8, 2.7);
-      key.position.set(-3, 5, 7);
-      scene.add(key);
-      const transform = new THREE.Object3D();
-      transform.rotation.order = 'ZXY';
-      let batch;
-      let capacity = 0;
+  async function initializeGraphics() {
+    const THREE = await import('./vendor/three-model.min.js');
+    const gl = canvas.getContext('webgl2', {alpha: true, antialias: true, powerPreference: 'low-power'});
+    if (!gl || gl.isContextLost()) { usePosters(); return; }
+    const renderer = new THREE.WebGLRenderer({canvas, context: gl, alpha: true, antialias: true});
+    renderer.setClearColor(0, 0);
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
+    const scene = new THREE.Scene();
+    const camera = new THREE.OrthographicCamera(0, 1, 0, -1, 1, 2000);
+    camera.position.z = 600;
+    scene.add(new THREE.HemisphereLight(0xfff8ea, 0xae9784, 2.15));
+    const key = new THREE.DirectionalLight(0xfff5e8, 2.7);
+    key.position.set(-3, 5, 7);
+    scene.add(key);
+    const transform = new THREE.Object3D();
+    transform.rotation.order = 'ZXY';
+    graphics = {THREE, renderer, scene, camera, loader: new THREE.GLTFLoader(), transform};
+  }
 
-      drawModels = () => {
-        if (camera.right !== width || camera.bottom !== -height) {
-          renderer.setSize(width, height, false);
-          camera.right = width;
-          camera.bottom = -height;
-          camera.updateProjectionMatrix();
+  async function loadSpecies(variety) {
+    initializing ??= initializeGraphics().catch(usePosters);
+    await initializing;
+    if (posterOnly) return;
+    const {scene: model} = await graphics.loader.loadAsync(variety.model);
+    if (posterOnly) return;
+    model.updateMatrixWorld(true);
+    model.traverse(node => {
+      if (!node.isMesh) return;
+      // Each catalog model is centered and framed in its authored display pose.
+      const geometry = node.geometry.clone().applyMatrix4(node.matrixWorld);
+      variety.batches.push({geometry, material: node.material, mesh: null});
+    });
+    dirty = true;
+  }
+
+  function drawSpecies(variety) {
+    const {THREE, scene, transform} = graphics;
+    if (variety.items.size > variety.capacity) {
+      variety.capacity = Math.max(4, 2 ** Math.ceil(Math.log2(variety.items.size)));
+      for (const part of variety.batches) {
+        if (part.mesh) {
+          scene.remove(part.mesh);
+          part.mesh.dispose();
         }
-        if (items.size > capacity) {
-          if (batch) {
-            scene.remove(batch);
-            batch.dispose();
-          }
-          capacity = Math.max(8, 2 ** Math.ceil(Math.log2(items.size)));
-          batch = new THREE.InstancedMesh(geometry, source.material, capacity);
-          batch.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-          batch.frustumCulled = false;
-          scene.add(batch);
-        }
-        let visible = 0;
-        for (const item of items) {
-          const {size, x, y, angle} = item;
-          if (x < -size || x > width + size || y < -size || y > height + size) continue;
-          transform.position.set(x, -y, 0);
-          transform.scale.setScalar(size / span);
-          transform.rotation.set(0.13 * Math.sin(angle), item.yaw + angle * 0.27, -angle);
-          transform.updateMatrix();
-          batch.setMatrixAt(visible++, transform.matrix);
-        }
-        if (batch) {
-          batch.count = visible;
-          batch.instanceMatrix.needsUpdate = true;
-        }
-        renderer.render(scene, camera);
-      };
-      for (const item of items) {
-        item.poster?.remove();
-        item.poster = null;
+        part.mesh = new THREE.InstancedMesh(part.geometry, part.material, variety.capacity);
+        part.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        part.mesh.frustumCulled = false;
+        scene.add(part.mesh);
       }
-      canvas.style.visibility = 'visible';
-      dirty = true;
-    } catch (error) {
-      console.warn('饺子使用模型预览图。', error);
-      usePosters();
+    }
+    let visible = 0;
+    for (const item of variety.items) {
+      const {x, y, size, angle} = item;
+      if (x < -size || x > width + size || y < -size || y > height + size) continue;
+      transform.position.set(x, -y, 0);
+      transform.scale.setScalar(size * 0.96);
+      transform.rotation.set(.13 * Math.sin(angle), .23 * Math.sin(angle * .6), -angle);
+      transform.updateMatrix();
+      for (const part of variety.batches) part.mesh.setMatrixAt(visible, transform.matrix);
+      visible++;
+    }
+    for (const {mesh} of variety.batches) {
+      if (!mesh) continue;
+      mesh.count = visible;
+      mesh.instanceMatrix.needsUpdate = true;
     }
   }
 
   function makeDumpling(size) {
-    const item = {size, x: -size, y: -size, angle: 0, yaw: (Math.random() - 0.5) * 0.68, poster: null};
-    items.add(item);
-    if (!drawModels) placePoster(item);
-    if (!loading) void loadModels();
+    if (!deck.length) deck = shuffledSpecies(species);
+    const variety = deck.pop();
+    const item = {species: variety, size, x: -size, y: -size, angle: 0, poster: null};
+    variety.items.add(item);
+    if (posterOnly || !variety.batches.length) placePoster(item);
+    if (!posterOnly) {
+      variety.loading ??= loadSpecies(variety).catch(error => {
+        console.warn('加载饺子模型时使用预览图', variety.name, error);
+      });
+    }
     dirty = true;
     return {
       update(x, y, angle) {
         if (item.x === x && item.y === y && item.angle === angle) return;
         Object.assign(item, {x, y, angle});
-        if (!drawModels) placePoster(item);
+        if (item.poster) placePoster(item);
         dirty = true;
       },
       remove() {
-        items.delete(item);
+        variety.items.delete(item);
         item.poster?.remove();
         dirty = true;
       },
@@ -145,8 +155,27 @@ export function createDumplings(canvas) {
   }
 
   function render() {
-    if (!dirty || !width || !height || !drawModels) return;
-    drawModels();
+    if (posterOnly || !dirty || !graphics || !width || !height) return;
+    const {renderer, scene, camera} = graphics;
+    if (camera.right !== width || camera.bottom !== -height) {
+      renderer.setSize(width, height, false);
+      camera.right = width;
+      camera.bottom = -height;
+      camera.updateProjectionMatrix();
+    }
+    for (const variety of species) {
+      if (variety.batches.length) drawSpecies(variety);
+    }
+    renderer.render(scene, camera);
+    for (const variety of species) {
+      if (!variety.batches.length) continue;
+      for (const item of variety.items) {
+        if (item.poster) {
+          item.poster.remove();
+          item.poster = null;
+        }
+      }
+    }
     dirty = false;
   }
   return {makeDumpling, render};

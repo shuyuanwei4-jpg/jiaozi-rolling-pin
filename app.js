@@ -1,4 +1,3 @@
-import { createGrid } from "./grid.js";
 import { startScene } from "./scene.js";
 import { createDumplings } from "./models.js";
 import { initPinArt } from "./pin-visual.js";
@@ -7,7 +6,6 @@ import { playNote } from "./sound.js";
 import { monitorFrameRate } from "./refresh.js";
 
 const scene = document.querySelector("#scene");
-const grid = createGrid(scene, document.querySelector("#grid"));
 const dumplings = createDumplings(document.querySelector("#models"));
 const checkFrame = monitorFrameRate();
 
@@ -21,7 +19,6 @@ startScene({
   playNote,
   makeDumpling: dumplings.makeDumpling,
   onFrame(timestamp) {
-    grid.render(timestamp);
     dumplings.render();
     checkFrame(timestamp);
   },

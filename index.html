@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#ffffff">
-  <meta name="description" content="轻点网格，让饺子和食客的词句落下。拖动木擀面杖，听一曲古筝。">
+  <meta name="description" content="轻点白底，让十五种地方饺子和食客的词句落下。拖动木擀面杖，听一曲古筝。">
   <title>擀饺子 · Jiaozi</title>
   <link rel="icon" href="./assets/favicon.svg">
   <link rel="stylesheet" href="./styles.css">
@@ -14,11 +14,10 @@
 </head>
 <body>
   <main id="scene" tabindex="0" aria-label="饺子与擀面杖" aria-describedby="instructions">
-    <p class="sr-only" id="instructions">点击空白处或在画布上按空格，落下评论词组或饺子。点击或拖动擀面杖推开它们，也可以聚焦擀面杖后按方向键移动。</p>
-    <canvas id="grid" aria-hidden="true"></canvas>
+    <p class="sr-only" id="instructions">点击空白处或在画布上按空格，落下评论词组或饺子。拖动擀面杖推开它们。点击擀面杖，它会滚动，把碰到的词组拆成单词或汉字。也可以聚焦擀面杖后按方向键移动，按空格滚动。</p>
     <div id="items"></div>
     <canvas id="models" aria-hidden="true"></canvas>
-    <button id="pin" type="button" title="点击滚动，拖动擀面杖推开文字和饺子" aria-label="滚动擀面杖">
+    <button id="pin" type="button" draggable="false" title="点击滚动，按住拖动" aria-label="滚动擀面杖" aria-describedby="instructions">
       <canvas id="pin-art" aria-hidden="true"></canvas>
     </button>
     <button id="refresh" type="button" aria-label="刷新网页" title="刷新网页">
