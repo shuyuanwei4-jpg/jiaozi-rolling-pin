@@ -18,12 +18,17 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
   const material = { friction: .48, frictionStatic: .65, restitution: .16, frictionAir: .008, sleepThreshold: 45 };
 
   function makeTextItem(text, lang, href, unit = 'phrase') {
-    const element = document.createElement('a');
+    const element = document.createElement(href ? 'a' : 'span');
     element.className = unit === 'phrase' ? 'phrase' : 'phrase fragment';
     element.lang = lang;
-    element.href = href;
-    element.target = '_blank';
-    element.rel = 'noopener noreferrer';
+    if (href) {
+      element.href = href;
+      element.target = '_blank';
+      element.rel = 'noopener noreferrer';
+    } else {
+      element.classList.add('visitor-comment');
+      element.dir = 'auto';
+    }
     element.draggable = false;
     element.textContent = text;
     itemsLayer.append(element);
@@ -168,11 +173,24 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
       const { text, lang, href } = nextPhrase();
       item = makeTextItem(text, lang, href);
     }
+    dropItem(item, lane);
+  }
+
+  function dropComment(text) {
+    if (!text.trim()) return;
+    const lang = /[\u3040-\u30ff]/u.test(text) ? 'ja'
+      : /\p{Script=Han}/u.test(text) ? 'zh-CN' : '';
+    const item = makeTextItem(text, lang, null);
+    playNote();
+    dropItem(item, width * .49, true);
+  }
+
+  function dropItem(item, lane, fromAbove = false) {
     const { body } = item;
     const halfW = body.bounds.max.x, halfH = body.bounds.max.y;
     const x = halfW * 2 >= width ? width / 2 : clamp(lane, halfW + 1, width - halfW - 1);
     // Reserve the space above earlier drops, including several taps in one frame.
-    let y = halfH + 2;
+    let y = fromAbove ? -halfH - 2 : halfH + 2;
     const occupied = items.filter(({ body: other }) =>
       other.bounds.max.x >= x - halfW && other.bounds.min.x <= x + halfW
       && other.bounds.min.y <= y + halfH + 2);
@@ -207,12 +225,15 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
       return false;
     }
     element.style.transform = 'none';
-    const left = element.getBoundingClientRect().left, range = document.createRange();
+    const bounds = element.getBoundingClientRect(), range = document.createRange();
     const offsets = pieces.map(piece => {
       range.setStart(element.firstChild, piece.start);
       range.setEnd(element.firstChild, piece.end);
       const rect = range.getBoundingClientRect();
-      return rect.left - left + rect.width / 2 - item.w / 2;
+      return {
+        x: rect.left - bounds.left + rect.width / 2 - item.w / 2,
+        y: rect.top - bounds.top + rect.height / 2 - item.h / 2,
+      };
     });
     measurePhrases.unobserve(element);
     phraseBodies.delete(element);
@@ -227,8 +248,8 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
       child.lastSplitRoll = roll;
       const side = 2 * i / (pieces.length - 1) - 1;
       Body.setPosition(child.body, {
-        x: body.position.x + offsets[i] * cos,
-        y: body.position.y + offsets[i] * sin,
+        x: body.position.x + offsets[i].x * cos - offsets[i].y * sin,
+        y: body.position.y + offsets[i].x * sin + offsets[i].y * cos,
       });
       Body.setAngle(child.body, body.angle);
       const push = 5 + Math.random() * 3, fan = side * 6;
@@ -382,7 +403,7 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     else movePin(pinX + x * 30, pinY + y * 30);
   });
   scene.addEventListener('click', event => {
-    if (event.target.closest('button, a')) return;
+    if (event.target.closest('button, .phrase')) return;
     const rect = scene.getBoundingClientRect();
     drop(event.clientX - rect.left, event.clientY - rect.top);
   });
@@ -421,4 +442,5 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
   resize();
   new ResizeObserver(resize).observe(scene);
   if (!document.hidden) frameId = requestAnimationFrame(frame);
+  return { dropComment };
 }

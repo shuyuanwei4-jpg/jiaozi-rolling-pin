@@ -72,6 +72,12 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 }
 .phrase:lang(zh) { font: 300 clamp(17px, 1.7vw, 25px)/1.2 "PuHuiTi", "Microsoft YaHei", sans-serif; color: #383838; }
 .phrase:lang(de) { font-family: "FangYuan", system-ui, sans-serif; }
+.phrase.visitor-comment {
+  max-width: min(80vw, 52rem);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: clamp(21px, 2.3vw, 34px);
+}
 .scene-control {
   position: absolute;
   z-index: 5;
@@ -88,6 +94,65 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 .scene-control:hover { background: #fff; color: #000; }
 #beat { right: calc(max(14px, env(safe-area-inset-right)) + 46px); }
 #beat[aria-pressed="true"] .beat-off { display: none; }
+#comment-form {
+  position: fixed;
+  z-index: 6;
+  inset-inline-start: max(14px, env(safe-area-inset-left));
+  inset-inline-end: calc(max(14px, env(safe-area-inset-right)) + 98px);
+  bottom: max(10px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  max-width: 340px;
+  height: 44px;
+  padding-inline-start: 16px;
+  border: 1px solid #bcbab7;
+  border-radius: 24px;
+  background: #fff;
+}
+#comment-form:focus-within { border-color: #282725; }
+.comment-field { position: relative; display: flex; flex: 1; min-width: 0; }
+#comment-input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #282725;
+  font: 400 16px/1.35 "PuHuiTi", "Microsoft YaHei", sans-serif;
+  caret-color: #282725;
+}
+#comment-input::placeholder { color: #6b6966; opacity: 1; }
+#comment-input:placeholder-shown:not(:focus) { padding-inline-start: 5px; }
+.comment-caret { display: none; }
+#comment-input:placeholder-shown:not(:focus) + .comment-caret {
+  position: absolute;
+  display: block;
+  top: 50%;
+  left: 0;
+  height: 17px;
+  border-left: 1px solid #282725;
+  transform: translateY(-50%);
+  pointer-events: none;
+  animation: blink-caret 1.1s step-end infinite;
+}
+@keyframes blink-caret { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  #comment-input:placeholder-shown:not(:focus) + .comment-caret { animation: none; }
+}
+#send-comment {
+  flex: 0 0 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #282725;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+#send-comment:hover { color: #000; background: #f2f1ee; }
 @media (max-width: 640px) { #pin { width: min(94vw, 116dvh, 800px); } }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--selection-color); outline-offset: 2px; }
 #scene:focus { outline: none; }

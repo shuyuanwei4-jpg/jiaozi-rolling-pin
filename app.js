@@ -4,6 +4,7 @@ import { initPinArt } from "./pin-visual.js";
 import { nextPhrase } from "./phrases.js";
 import { activateAudio, beatPlayback, playNote, toggleBeat, setRollingSpeed } from "./sound.js";
 import { monitorFrameRate } from "./refresh.js";
+import { filterComment } from "./comment-filter.js";
 
 const scene = document.querySelector("#scene");
 const dumplings = createDumplings(document.querySelector("#models"));
@@ -29,7 +30,7 @@ beatPlayback.addEventListener("change", ({ detail: state }) => {
 });
 
 document.querySelector("#refresh").addEventListener("click", () => location.reload());
-startScene({
+const { dropComment } = startScene({
   scene,
   pin: document.querySelector("#pin"),
   itemsLayer: document.querySelector("#items"),
@@ -42,4 +43,30 @@ startScene({
     dumplings.render();
     checkFrame(timestamp);
   },
+});
+
+const commentForm = document.querySelector("#comment-form");
+const commentInput = document.querySelector("#comment-input");
+const commentStatus = document.querySelector("#comment-status");
+let composing = false;
+let confirmingCandidate = false;
+commentInput.addEventListener("compositionstart", () => { composing = true; });
+commentInput.addEventListener("compositionend", () => { composing = false; });
+commentInput.addEventListener("keydown", event => {
+  // Some keyboards finish composition before dispatching the Enter that accepted it.
+  if (event.key === "Enter" && (event.isComposing || event.keyCode === 229 || composing)) {
+    confirmingCandidate = true;
+    setTimeout(() => { confirmingCandidate = false; }, 0);
+  }
+});
+commentInput.addEventListener("input", () => { commentStatus.textContent = ""; });
+commentForm.addEventListener("submit", event => {
+  event.preventDefault();
+  if (composing || confirmingCandidate) return;
+  const text = filterComment(commentInput.value);
+  if (!text) { commentInput.focus(); return; }
+  dropComment(text);
+  commentInput.value = "";
+  commentInput.blur();
+  commentStatus.textContent = "评论已落下";
 });

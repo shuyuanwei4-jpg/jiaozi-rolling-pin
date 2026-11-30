@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#ffffff">
   <meta name="description" content="饺友闲谈-擀面杖。滚动木擀面杖，读世界各地食客写下的饺子食谱评论，从一次换馅、一味莳萝，遇见另一张餐桌。">
   <meta property="og:title" content="饺友闲谈-擀面杖">
@@ -36,5 +36,18 @@
       </svg>
     </button>
   </main>
+  <form id="comment-form" aria-label="发送饺子评论" autocomplete="off">
+    <label class="comment-field">
+      <span class="sr-only">你的饺子评论</span>
+      <input id="comment-input" type="text" placeholder="来说个饺子吧！" dir="auto" enterkeyhint="send">
+      <span class="comment-caret" aria-hidden="true"></span>
+    </label>
+    <button id="send-comment" type="submit" aria-label="发送评论" title="发送评论">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m3.5 10 16.8-6.4-5.7 16.9-3.3-7.9L3.5 10ZM11.3 12.6l9-9"/>
+      </svg>
+    </button>
+    <span id="comment-status" class="sr-only" role="status"></span>
+  </form>
 </body>
 </html>
