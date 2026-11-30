@@ -19,10 +19,10 @@ function reportBeat(state) {
   beatPlayback.dispatchEvent(new CustomEvent("change", { detail: state }));
 }
 
-// The roller is cut from the supplied field recording. The beat is an original
-// eight-bar loop at 80 BPM, with a soft drum, brushed shaker and muted bass.
+// The supplied 82 BPM, eight-bar recording has a low mastering level.
 const roller = { file: "rolling-wood.wav" };
-const beat = { file: "table-beat.mp3" };
+const beat = { file: "jiaozi-clock-82bpm.wav" };
+const beatGain = 5;
 
 async function fetchClip(clip) {
   const url = new URL("./assets/audio/" + clip.file, import.meta.url);
@@ -78,7 +78,7 @@ function updateLevel(clip, level, attack, release, rate = 1) {
 function updateMix() {
   updateLevel(roller, rollLevel, .023, .052, rollRate);
   const playing = beatEnabled && audio.state === "running" && !document.hidden;
-  updateLevel(beat, playing ? .39 : 0, .18, .07);
+  updateLevel(beat, playing ? beatGain : 0, .18, .07);
   if (!beatEnabled || document.hidden) reportBeat("off");
   else if (playing && beat.source) reportBeat("playing");
 }
