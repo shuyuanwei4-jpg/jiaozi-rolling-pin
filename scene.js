@@ -1,15 +1,14 @@
-const PIN_ANGLE = 38 * Math.PI / 180;
-const axis = { x: Math.cos(PIN_ANGLE), y: Math.sin(PIN_ANGLE) };
-const normal = { x: -axis.y, y: axis.x };
+const initialAngle = 38 * Math.PI / 180;
 const stepMs = 1000 / 60;
 const clamp = (number, low, high) => Math.max(low, Math.min(high, number));
 
-export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeDumpling, drawPin, onFrame }) {
+export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeDumpling, drawPin, onFrame, setRollingSpeed }) {
   const { Engine, Body, Bodies, Composite, Bounds, Collision, Sleeping, Query } = window.Matter;
   const engine = Engine.create({ enableSleeping: true, positionIterations: 8, velocityIterations: 6 });
   const items = [];
   let width = 0, height = 0, pinWidth = 0;
-  let pinX = 0, pinY = 0, phase = 0;
+  let pinX = 0, pinY = 0, pinAngle = initialAngle, phase = 0;
+  let lastMotion = null;
   let walls = [], pinParts = [];
   let drag = null, roll = null;
   let previousTime = 0, accumulator = 0, frameId;
@@ -18,9 +17,9 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
   const fixed = { isStatic: true, friction: .48, restitution: .12 };
   const material = { friction: .48, frictionStatic: .65, restitution: .16, frictionAir: .008, sleepThreshold: 45 };
 
-  function makeTextItem(text, lang, href, fragment = false) {
+  function makeTextItem(text, lang, href, unit = 'phrase') {
     const element = document.createElement('a');
-    element.className = fragment ? 'phrase fragment' : 'phrase';
+    element.className = unit === 'phrase' ? 'phrase' : 'phrase fragment';
     element.lang = lang;
     element.href = href;
     element.target = '_blank';
@@ -29,7 +28,7 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     element.textContent = text;
     itemsLayer.append(element);
     const w = Math.max(2, element.offsetWidth), h = Math.max(2, element.offsetHeight);
-    const item = { element, w, h, fragment, body: Bodies.rectangle(0, 0, w, h, material) };
+    const item = { element, w, h, unit, body: Bodies.rectangle(0, 0, w, h, material) };
     phraseBodies.set(element, item);
     measurePhrases.observe(element);
     return item;
@@ -41,12 +40,14 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     showItem(item);
   }
 
-  function splitForRolling(text) {
+  function splitForRolling(text, unit) {
     const pieces = [];
     // Keep punctuation with its word or character, including umlauts, percentages
     // and contractions in the source comments.
     const words = /(?:\p{Script=Han}\p{M}*|[\p{Script=Latin}\p{N}][\p{Script=Latin}\p{N}\p{M}]*(?:['’‑–-][\p{Script=Latin}\p{N}\p{M}]+)*)/gu;
-    for (const match of text.matchAll(words)) {
+    // A combining accent belongs to the preceding letter in both English and German.
+    const letters = /[\p{Script=Latin}\p{N}]\p{M}*/gu;
+    for (const match of text.matchAll(unit === 'word' ? letters : words)) {
       const last = pieces.at(-1);
       if (last) last.end = match.index;
       pieces.push({ start: last ? match.index : 0, end: text.length });
@@ -97,14 +98,17 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
   });
 
   function placePinParts() {
+    const ux = Math.cos(pinAngle), uy = Math.sin(pinAngle);
     for (const { body, offset } of pinParts) {
-      Body.setPosition(body, { x: pinX + offset * axis.x, y: pinY + offset * axis.y });
+      Body.setAngle(body, pinAngle);
+      Body.setPosition(body, { x: pinX + offset * ux, y: pinY + offset * uy });
     }
   }
 
   function paintPin() {
     pin.style.left = pinX + 'px';
     pin.style.top = pinY + 'px';
+    pin.style.transform = `translate(-50%,-50%) rotate(${pinAngle}rad)`;
     drawPin?.(phase);
   }
 
@@ -116,11 +120,11 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     const scaleX = width ? nextW / width : 1, scaleY = height ? nextH / height : 1;
     width = nextW;
     height = nextH;
+    cancelDrag();
     roll = null;
-    pinWidth = Math.min(width * (width <= 640 ? .76 : .58), height * .95, 560);
+    pinWidth = Math.min(width * (width <= 640 ? .94 : .76), height * 1.16, 800);
     pin.style.width = pinWidth + 'px';
     pin.style.height = (pinWidth * 320 / 2124) + 'px';
-    pin.style.transform = `translate(-50%,-50%) rotate(${PIN_ANGLE}rad)`;
     for (const body of [...walls, ...pinParts.map(part => part.body)]) Composite.remove(engine.world, body);
     walls = [
       Bodies.rectangle(width / 2, height + 40, width + 160, 80, fixed),
@@ -131,7 +135,7 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     pinParts = [[.57, .15, -.005], [.99, .064, 0]].map(([length, diameter, offset]) => ({
       offset: offset * pinWidth,
       body: Bodies.rectangle(0, 0, length * pinWidth, diameter * pinWidth, {
-        ...fixed, angle: PIN_ANGLE, chamfer: { radius: pinWidth * .018 },
+        ...fixed, angle: pinAngle, chamfer: { radius: pinWidth * .018 },
       }),
     }));
     placePinParts();
@@ -193,9 +197,13 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
   // Measure the ranges in the original line, then launch each from its own place on it.
   function scatter(index, item, nx, ny) {
     const { element, body } = item;
-    const pieces = splitForRolling(element.textContent);
+    const pieces = splitForRolling(element.textContent, item.unit);
+    const nextUnit = text => item.unit === 'phrase' && /[\p{Script=Latin}\p{N}]/u.test(text)
+      ? 'word' : 'glyph';
     if (pieces.length < 2) {
-      item.fragment = true;
+      item.unit = nextUnit(element.textContent);
+      item.lastSplitRoll = roll;
+      element.classList.add('fragment');
       return false;
     }
     element.style.transform = 'none';
@@ -214,7 +222,9 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
 
     const cos = Math.cos(body.angle), sin = Math.sin(body.angle);
     for (const [i, piece] of pieces.entries()) {
-      const child = makeTextItem(piece.text, element.lang, element.href, true);
+      const child = makeTextItem(piece.text, element.lang, element.href, nextUnit(piece.text));
+      // A roll sweeps in several substeps; its children only split on a later roll.
+      child.lastSplitRoll = roll;
       const side = 2 * i / (pieces.length - 1) - 1;
       Body.setPosition(child.body, {
         x: body.position.x + offsets[i] * cos,
@@ -238,20 +248,30 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     return true;
   }
 
-  function movePin(targetX, targetY, elapsedMs = stepMs, breakPhrases = false) {
+  function stopMotionSound() {
+    if (lastMotion !== null) setRollingSpeed?.(0);
+    lastMotion = null;
+  }
+
+  function movePin(targetX, targetY, elapsedMs = stepMs, breakPhrases = false, targetAngle = pinAngle) {
     const margin = Math.min(18, pinWidth * .10);
     const toX = clamp(targetX, margin, width - margin), toY = clamp(targetY, margin, height - margin);
-    const dx = toX - pinX, dy = toY - pinY, distance = Math.hypot(dx, dy);
+    const dx = toX - pinX, dy = toY - pinY;
+    const turn = Math.atan2(Math.sin(targetAngle - pinAngle), Math.cos(targetAngle - pinAngle));
+    const distance = Math.hypot(dx, dy) + Math.abs(turn) * pinWidth / 2;
     if (distance < .025) return;
     wakeTouchingPin();
     // Keep each sweep increment smaller than the thinner handle's diameter.
     const steps = Math.ceil(distance / Math.max(2, Math.min(12, pinWidth * .026)));
-    const sx = dx / steps, sy = dy / steps;
-    const speed = Math.min(16, distance * stepMs / Math.max(8, elapsedMs));
+    const sx = dx / steps, sy = dy / steps, da = turn / steps;
+    const elapsed = Math.max(8, elapsedMs);
+    lastMotion = performance.now();
+    setRollingSpeed?.(distance * 1000 / elapsed);
     const displaced = new Set();
     for (let i = 0; i < steps; i++) {
       pinX += sx;
       pinY += sy;
+      pinAngle += da;
       placePinParts();
       for (const { body: solid } of pinParts) {
         for (let index = items.length - 1; index >= 0; index--) {
@@ -264,12 +284,16 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
           // Matter's normal points from bodyB to bodyA, in sorted id order.
           const sign = contact.bodyA === body ? 1 : -1;
           const nx = contact.normal.x * sign, ny = contact.normal.y * sign;
-          if (breakPhrases && item.element && !item.fragment && scatter(index, item, nx, ny)) {
+          if (breakPhrases && item.element && item.unit !== 'glyph' && item.lastSplitRoll !== roll
+            && scatter(index, item, nx, ny)) {
             displaced.delete(item);
             continue;
           }
           Body.translate(body, { x: nx * (contact.depth + .25), y: ny * (contact.depth + .25) });
-          const impulse = Math.min(13, Math.max(0, (nx * dx + ny * dy) / distance) * speed);
+          // The two ends move in opposite directions as a handle turns around the center.
+          const contactX = dx - turn * (body.position.y - pinY);
+          const contactY = dy + turn * (body.position.x - pinX);
+          const impulse = clamp((nx * contactX + ny * contactY) * stepMs / elapsed, 0, 13);
           const along = Body.getVelocity(body);
           const kick = Math.max(0, impulse - along.x * nx - along.y * ny);
           Body.setVelocity(body, { x: along.x + nx * kick, y: along.y + ny * kick });
@@ -278,12 +302,13 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
         }
       }
     }
-    phase += (dx * normal.x + dy * normal.y) / (pinWidth * .074);
+    phase += (-dx * Math.sin(pinAngle) + dy * Math.cos(pinAngle)) / (pinWidth * .074);
     for (const item of displaced) showItem(item);
     paintPin();
   }
 
   function tapRoll() {
+    const normal = { x: -Math.sin(pinAngle), y: Math.cos(pinAngle) };
     const distance = clamp(pinWidth * .48, 85, 220);
     // Pick a viable rolling direction even if the previous drag parked in a corner.
     const direction = Math.random() < .5 ? -1 : 1;
@@ -301,7 +326,13 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     event.preventDefault();
     pin.focus({ preventScroll: true });
     scene.dataset.dragging = '';
-    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, pinX, pinY, time: event.timeStamp, moved: false };
+    const offsetX = event.clientX - pinX, offsetY = event.clientY - pinY;
+    const along = offsetX * Math.cos(pinAngle) + offsetY * Math.sin(pinAngle);
+    drag = {
+      id: event.pointerId, x: event.clientX, y: event.clientY, pinX, pinY,
+      turning: Math.abs(along) > pinWidth * .28,
+      grabAngle: Math.atan2(offsetY, offsetX) - pinAngle, time: event.timeStamp, moved: false,
+    };
     roll = null;
     pin.setPointerCapture(event.pointerId);
   });
@@ -309,20 +340,37 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     if (!drag || event.pointerId !== drag.id) return;
     const x = event.clientX - drag.x, y = event.clientY - drag.y;
     drag.moved ||= Math.hypot(x, y) >= 3;
-    if (drag.moved) movePin(drag.pinX + x, drag.pinY + y, event.timeStamp - drag.time);
+    if (drag.moved) {
+      const elapsed = event.timeStamp - drag.time;
+      if (drag.turning) {
+        const vx = event.clientX - pinX, vy = event.clientY - pinY;
+        if (Math.hypot(vx, vy) >= pinWidth * .065) {
+          movePin(pinX, pinY, elapsed, false, Math.atan2(vy, vx) - drag.grabAngle);
+        }
+      } else {
+        movePin(drag.pinX + x, drag.pinY + y, elapsed);
+      }
+    }
     drag.time = event.timeStamp;
   }
   pin.addEventListener('pointermove', followPointer);
   pin.addEventListener('pointerup', event => {
     if (!drag || event.pointerId !== drag.id) return;
     followPointer(event);
-    if (!drag.moved) tapRoll();
+    const tapped = !drag.moved;
+    cancelDrag();
+    if (tapped) tapRoll();
+  });
+  function cancelDrag() {
     drag = null;
     delete scene.dataset.dragging;
-  });
-  function cancelDrag() { drag = null; delete scene.dataset.dragging; }
-  pin.addEventListener('lostpointercapture', cancelDrag);
-  pin.addEventListener('pointercancel', cancelDrag);
+    stopMotionSound();
+  }
+  function cancelPointer(event) {
+    if (drag?.id === event.pointerId) cancelDrag();
+  }
+  pin.addEventListener('lostpointercapture', cancelPointer);
+  pin.addEventListener('pointercancel', cancelPointer);
   pin.addEventListener('click', event => { if (!event.detail) tapRoll(); });
   pin.addEventListener('keydown', event => {
     const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -330,7 +378,8 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     event.preventDefault();
     roll = null;
     const [x, y] = directions[event.key];
-    movePin(pinX + x * 30, pinY + y * 30);
+    if (event.shiftKey && x) movePin(pinX, pinY, stepMs, false, pinAngle + x * Math.PI / 15);
+    else movePin(pinX + x * 30, pinY + y * 30);
   });
   scene.addEventListener('click', event => {
     if (event.target.closest('button, a')) return;
@@ -350,8 +399,9 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
       const t = clamp((timestamp - roll.start) / 440, 0, 1);
       const progress = 1 - (1 - t) ** 3;
       movePin(roll.x + progress * roll.dx, roll.y + progress * roll.dy, elapsed, true);
-      if (t >= 1) roll = null;
+      if (t >= 1) { roll = null; stopMotionSound(); }
     }
+    if (lastMotion !== null && timestamp - lastMotion > 100) stopMotionSound();
     accumulator = Math.min(accumulator + elapsed, 4 * stepMs);
     while (accumulator >= stepMs) {
       Engine.update(engine, stepMs);

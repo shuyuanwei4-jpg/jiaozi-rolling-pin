@@ -4,8 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#ffffff">
-  <meta name="description" content="轻点白底，让十五种地方饺子和食客的词句落下。拖动木擀面杖，听一曲古筝。">
-  <title>擀饺子 · Jiaozi</title>
+  <meta name="description" content="饺友闲谈-擀面杖。滚动木擀面杖，读世界各地食客写下的饺子食谱评论，从一次换馅、一味莳萝，遇见另一张餐桌。">
+  <meta property="og:title" content="饺友闲谈-擀面杖">
+  <meta property="og:description" content="一件关于食谱、家族记忆与饺子出海的互动作品。十五种地方饺子与食客的词句随古筝音落下。">
+  <title>饺友闲谈-擀面杖</title>
   <link rel="icon" href="./assets/favicon.svg">
   <link rel="stylesheet" href="./styles.css">
   <link rel="preload" as="font" href="./assets/Bauhaus93.ttf" type="font/ttf" crossorigin>
@@ -13,14 +15,22 @@
   <script type="module" src="./app.js"></script>
 </head>
 <body>
-  <main id="scene" tabindex="0" aria-label="饺子与擀面杖" aria-describedby="instructions">
-    <p class="sr-only" id="instructions">点击空白处或在画布上按空格，落下评论词组或饺子。拖动擀面杖推开它们。点击擀面杖，它会滚动，把碰到的词组拆成单词或汉字。也可以聚焦擀面杖后按方向键移动，按空格滚动。</p>
+  <main id="scene" tabindex="0" aria-label="饺友闲谈-擀面杖" aria-describedby="instructions">
+    <p class="sr-only" id="instructions">点击空白处或按空格，落下评论词组或饺子。拖动擀面杖中部平移，拖动手柄转向，单击滚动。滚过词组时外文散成单词、中文散成汉字。再次滚过单词，单词散成字母。选中擀面杖后按方向键移动，Shift 加左右方向键旋转，空格滚动。</p>
     <div id="items"></div>
     <canvas id="models" aria-hidden="true"></canvas>
-    <button id="pin" type="button" draggable="false" title="点击滚动，按住拖动" aria-label="滚动擀面杖" aria-describedby="instructions">
+    <button id="pin" type="button" draggable="false" title="拖手柄转向，拖中间平移，点击滚动" aria-label="滚动擀面杖" aria-describedby="instructions">
       <canvas id="pin-art" aria-hidden="true"></canvas>
     </button>
-    <button id="refresh" type="button" aria-label="刷新网页" title="刷新网页">
+    <button id="beat" class="scene-control" type="button" aria-label="背景节拍" aria-pressed="true" title="关闭背景节拍">
+      <svg viewBox="0 0 24 24" width="23" height="23" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M8 16.6V6.2L19 4v10.2M8 9.2l11-2.3"/>
+        <ellipse cx="5.5" cy="17.1" rx="2.5" ry="1.9"/>
+        <ellipse cx="16.5" cy="14.8" rx="2.5" ry="1.9"/>
+        <path class="beat-off" d="M3 3l18 18"/>
+      </svg>
+    </button>
+    <button id="refresh" class="scene-control" type="button" aria-label="刷新网页" title="刷新网页">
       <svg viewBox="0 0 24 24" width="23" height="23" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
         <path d="M19.4 9.3a7.6 7.6 0 1 0 .1 5.2M19.6 4.8v4.8h-4.8"/>
       </svg>
