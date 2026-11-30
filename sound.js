@@ -1,13 +1,11 @@
-// MIDI pitches. Variations on an A minor ninth motif unfold with the taps.
-const score = [
-  [64, 67, 71, 69,  64, 62, 60, 59], [60, 64, 67, 69,  71, 67, 64, 62],
-  [64, 67, 71, 74,  72, 69, 67, 64], [62, 65, 69, 67,  64, 60, 59, 57],
-  [60, 64, 69, 71,  72, 71, 67, 64], [62, 67, 69, 74,  71, 69, 67, 62],
-  [64, 67, 71, 76,  74, 72, 69, 67], [64, 62, 60, 64,  59, 60, 57, 57],
-].flat();
-const sixteenth = 60 / 82 / 4;
-
-let audio, keysBus, noteIndex = 0;
+// Zero-based sixteenths. The recording puts kicks on 0/9 and knocks on 4/12.
+// Most answers sit between drum hits. Step 10 doubles a light tick after the second kick.
+const replySteps = [1, 3, 5, 7, 8, 10, 11, 13, 15];
+const replyPitches = [
+  [64, 64, 60, 64], [64, 67, 64, 60],
+  [64, 64, 67, 64], [60, 64, 60, 57],
+];
+let audio, lastKeyAt = -Infinity, lastKey;
 let beatEnabled = null, beatState = "off", rollLevel = 0, rollRate = 1, idleRollTimer;
 export const beatPlayback = new EventTarget();
 
@@ -57,7 +55,8 @@ function updateLevel(clip, level, attack, release, rate = 1) {
     source.onended = () => { source.disconnect(); gain.disconnect(); };
     clip.source = source;
     clip.gain = gain;
-    source.start();
+    clip.startedAt = audio.currentTime;
+    source.start(clip.startedAt);
   }
   clearTimeout(clip.stopTimer);
   clip.stopTimer = null;
@@ -107,6 +106,7 @@ export function toggleBeat() {
   if (beatEnabled) activateAudio();
   else {
     reportBeat("off");
+    cancelPendingKey();
     updateLevel(beat, 0, .18, .07);
   }
 }
@@ -126,6 +126,7 @@ document.addEventListener("visibilitychange", () => {
   if (!audio) return;
   if (document.hidden) {
     reportBeat("off");
+    cancelPendingKey();
     setRollingSpeed(0);
     for (const clip of [roller, beat]) {
       clearTimeout(clip.stopTimer);
@@ -138,53 +139,72 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
-function createKeysBus() {
-  const bus = audio.createDynamicsCompressor();
-  bus.threshold.value = -17;
-  bus.ratio.value = 3;
-  bus.connect(audio.destination);
-  // One quiet, dark repeat leaves the next tap and the drum transients clear.
-  const delay = audio.createDelay(1);
-  delay.delayTime.value = sixteenth;
-  const tone = audio.createBiquadFilter();
-  tone.type = "lowpass";
-  tone.frequency.value = 1800;
-  const wet = audio.createGain();
-  wet.gain.value = .16;
-  bus.connect(delay).connect(tone).connect(wet).connect(audio.destination);
-  return bus;
+function cancelPendingKey() {
+  if (lastKey && lastKeyAt > audio.currentTime) {
+    lastKey.voice.stop();
+    lastKey.modulator.stop();
+  }
+  lastKeyAt = -Infinity;
+}
+
+function nextReply(now) {
+  if (!beatEnabled || !beat.source || beatState !== "playing") {
+    // Keep the same voicing, played freely when there is no audible drum track.
+    if (now - lastKeyAt < .19) return;
+    const quarter = Math.floor(now / (60 / 82));
+    const pitch = replyPitches[Math.floor(quarter / 4) % replyPitches.length][quarter % 4];
+    return { at: now, pitch, peak: .072 };
+  }
+  const stepLength = beat.buffer.duration / (8 * 16);
+  const bar = Math.floor((now - beat.startedAt) / (16 * stepLength));
+  for (const measure of [bar, bar + 1]) {
+    for (const step of replySteps) {
+      // Match the recording's 10% swing on odd sixteenths, including across loop wraps.
+      const tick = measure * 16 + step + (step % 2) * .10;
+      const gridTime = beat.startedAt + tick * stepLength;
+      if (gridTime < now - .025) continue;
+      const at = Math.max(now, gridTime);
+      // Merge rapid taps into one answer, leaving roughly one beat between notes.
+      // Do not push a rejected tap into a later slot.
+      if (at - lastKeyAt < stepLength * 3.5) return;
+      const pitch = replyPitches[measure % replyPitches.length][Math.floor(step / 4)];
+      return { at, pitch, peak: step === 8 ? .086 : .072 };
+    }
+  }
 }
 
 export function playNote() {
   activateAudio();
   if (!audio || document.hidden) return;
-  keysBus ??= createKeysBus();
-  const index = noteIndex;
-  noteIndex = (index + 1) % score.length;
-  const hz = 440 * 2 ** ((score[index] - 69) / 12);
-  const now = audio.currentTime;
-  const duration = (index % 8 === 7 ? 4 : 2.5) * sixteenth;
+  const reply = nextReply(audio.currentTime);
+  if (!reply) return;
+  const { at, pitch, peak } = reply;
+  const hz = 440 * 2 ** ((pitch - 69) / 12);
+  const end = at + .20;
   const voice = audio.createOscillator();
   const modulator = audio.createOscillator();
   const depth = audio.createGain();
   const envelope = audio.createGain();
 
-  // The FM attack supplies the bright tine. The body settles into a warm sine.
+  // A mellow electric-piano tine with a quick release, before the next drum accent.
   voice.frequency.value = hz;
   modulator.frequency.value = 2 * hz;
-  depth.gain.setValueAtTime(hz * 1.7, now);
-  depth.gain.exponentialRampToValueAtTime(hz * .12, now + .15);
+  depth.gain.setValueAtTime(hz * .68, at);
+  depth.gain.exponentialRampToValueAtTime(hz * .08, at + .09);
   modulator.connect(depth).connect(voice.frequency);
-  envelope.gain.setValueAtTime(0, now);
-  envelope.gain.linearRampToValueAtTime(index % 4 === 0 ? .18 : .15, now + .012);
-  envelope.gain.exponentialRampToValueAtTime(.065, now + .11);
-  envelope.gain.exponentialRampToValueAtTime(.0001, now + duration);
-  voice.connect(envelope).connect(keysBus);
+  envelope.gain.setValueAtTime(0, at);
+  envelope.gain.linearRampToValueAtTime(peak, at + .016);
+  envelope.gain.exponentialRampToValueAtTime(peak * .30, at + .088);
+  envelope.gain.exponentialRampToValueAtTime(.0001, end);
+  voice.connect(envelope).connect(audio.destination);
+  lastKeyAt = at;
+  lastKey = { voice, modulator };
   voice.onended = () => {
+    if (lastKey?.voice === voice) lastKey = null;
     voice.disconnect(); modulator.disconnect(); depth.disconnect(); envelope.disconnect();
   };
-  modulator.start(now);
-  voice.start(now);
-  modulator.stop(now + duration);
-  voice.stop(now + duration);
+  modulator.start(at);
+  voice.start(at);
+  modulator.stop(end);
+  voice.stop(end);
 }
