@@ -351,7 +351,7 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     const along = offsetX * Math.cos(pinAngle) + offsetY * Math.sin(pinAngle);
     drag = {
       id: event.pointerId, x: event.clientX, y: event.clientY, pinX, pinY,
-      turning: Math.abs(along) > pinWidth * .28,
+      turning: event.pointerType !== 'mouse' && Math.abs(along) > pinWidth * .28,
       grabAngle: Math.atan2(offsetY, offsetX) - pinAngle, time: event.timeStamp, moved: false,
     };
     roll = null;
@@ -393,6 +393,18 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
   pin.addEventListener('lostpointercapture', cancelPointer);
   pin.addEventListener('pointercancel', cancelPointer);
   pin.addEventListener('click', event => { if (!event.detail) tapRoll(); });
+  scene.addEventListener('wheel', event => {
+    if (event.ctrlKey || event.metaKey || !event.deltaY || event.target.closest('.scene-control')) return;
+    event.preventDefault();
+    // Browsers report wheel motion in pixels, lines, or pages. One typical
+    // 100-pixel notch turns the pin 12 degrees; touchpads can turn it by less.
+    const mode = event.deltaMode;
+    const unit = mode === 1 ? 16 : mode === 2 ? height : 1;
+    const degrees = clamp(-event.deltaY * unit * .12, -45, 45);
+    roll = null;
+    if (drag) drag.moved = true;
+    movePin(pinX, pinY, stepMs, false, pinAngle + degrees * Math.PI / 180);
+  }, { passive: false });
   pin.addEventListener('keydown', event => {
     const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     if (!directions[event.key]) return;
