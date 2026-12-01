@@ -213,14 +213,14 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
   }
 
   // Measure the ranges in the original line, then launch each from its own place on it.
-  function scatter(index, item, nx, ny) {
+  function scatter(index, item, nx, ny, sweep) {
     const { element, body } = item;
     const pieces = splitForRolling(element.textContent, item.unit);
     const nextUnit = text => item.unit === 'phrase' && /[\p{Script=Latin}\p{N}]/u.test(text)
       ? 'word' : 'glyph';
     if (pieces.length < 2) {
       item.unit = nextUnit(element.textContent);
-      item.lastSplitRoll = roll;
+      item.lastSplitRoll = sweep;
       element.classList.add('fragment');
       return false;
     }
@@ -245,7 +245,7 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     for (const [i, piece] of pieces.entries()) {
       const child = makeTextItem(piece.text, element.lang, element.href, nextUnit(piece.text));
       // A roll sweeps in several substeps; its children only split on a later roll.
-      child.lastSplitRoll = roll;
+      child.lastSplitRoll = sweep;
       const side = 2 * i / (pieces.length - 1) - 1;
       Body.setPosition(child.body, {
         x: body.position.x + offsets[i].x * cos - offsets[i].y * sin,
@@ -274,7 +274,7 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     lastMotion = null;
   }
 
-  function movePin(targetX, targetY, elapsedMs = stepMs, breakPhrases = false, targetAngle = pinAngle) {
+  function movePin(targetX, targetY, elapsedMs = stepMs, sweep = null, targetAngle = pinAngle) {
     const margin = Math.min(18, pinWidth * .10);
     const toX = clamp(targetX, margin, width - margin), toY = clamp(targetY, margin, height - margin);
     const dx = toX - pinX, dy = toY - pinY;
@@ -305,8 +305,8 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
           // Matter's normal points from bodyB to bodyA, in sorted id order.
           const sign = contact.bodyA === body ? 1 : -1;
           const nx = contact.normal.x * sign, ny = contact.normal.y * sign;
-          if (breakPhrases && item.element && item.unit !== 'glyph' && item.lastSplitRoll !== roll
-            && scatter(index, item, nx, ny)) {
+          if (sweep && item.element && item.unit !== 'glyph' && item.lastSplitRoll !== sweep
+            && scatter(index, item, nx, ny, sweep)) {
             displaced.delete(item);
             continue;
           }
@@ -342,45 +342,62 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     roll = { start: performance.now(), x: pinX, y: pinY, dx: target.x - pinX, dy: target.y - pinY };
   }
 
-  pin.addEventListener('pointerdown', event => {
-    if (drag || !event.isPrimary || event.button !== 0) return;
-    event.preventDefault();
-    pin.focus({ preventScroll: true });
-    scene.dataset.dragging = '';
-    const offsetX = event.clientX - pinX, offsetY = event.clientY - pinY;
-    const along = offsetX * Math.cos(pinAngle) + offsetY * Math.sin(pinAngle);
+  // A second finger cancels the active gesture, including when it lands over the form.
+  document.addEventListener('pointerdown', event => {
+    if (drag && drag.touch && event.pointerType === 'touch' && !event.isPrimary) cancelDrag();
+  }, true);
+  scene.addEventListener('pointerdown', event => {
+    if (drag || !event.isPrimary || event.button !== 0 ||
+        event.target.closest('.scene-control, .phrase, form')) return;
+    const onPin = pin.contains(event.target);
+    if (onPin) {
+      event.preventDefault();
+      pin.focus({ preventScroll: true });
+      roll = null;
+    }
+    const touch = event.pointerType !== 'mouse';
     drag = {
-      id: event.pointerId, x: event.clientX, y: event.clientY, pinX, pinY,
-      turning: event.pointerType !== 'mouse' && Math.abs(along) > pinWidth * .28,
-      grabAngle: Math.atan2(offsetY, offsetX) - pinAngle, time: event.timeStamp, moved: false,
+      id: event.pointerId, x: event.clientX, y: event.clientY, lastY: event.clientY, pinX, pinY,
+      onPin, touch, mode: '', time: event.timeStamp,
     };
-    roll = null;
-    pin.setPointerCapture(event.pointerId);
+    // Capture on the original target so a pin release remains a pin activation.
+    (onPin ? pin : scene).setPointerCapture(event.pointerId);
   });
   function followPointer(event) {
     if (!drag || event.pointerId !== drag.id) return;
     const x = event.clientX - drag.x, y = event.clientY - drag.y;
-    drag.moved ||= Math.hypot(x, y) >= 3;
-    if (drag.moved) {
-      const elapsed = event.timeStamp - drag.time;
-      if (drag.turning) {
-        const vx = event.clientX - pinX, vy = event.clientY - pinY;
-        if (Math.hypot(vx, vy) >= pinWidth * .065) {
-          movePin(pinX, pinY, elapsed, false, Math.atan2(vy, vx) - drag.grabAngle);
-        }
-      } else {
-        movePin(drag.pinX + x, drag.pinY + y, elapsed);
+    if (!drag.mode) {
+      if (Math.hypot(x, y) < (drag.touch ? 7 : 3)) return;
+      if (drag.onPin && (!drag.touch || Math.abs(x) > Math.abs(y))) drag.mode = 'move';
+      else drag.mode = drag.touch ? 'turn' : 'ignore';
+      if (drag.mode !== 'ignore') {
+        scene.dataset.dragging = '';
+        roll = null;
       }
     }
+    const elapsed = event.timeStamp - drag.time;
+    if (drag.mode === 'turn') {
+      // A 100 CSS-pixel swipe turns the pin by 65 degrees on either side of its center.
+      const turn = clamp((drag.lastY - event.clientY) * .65, -120, 120) * Math.PI / 180;
+      movePin(pinX, pinY, elapsed, drag, pinAngle + turn);
+    } else if (drag.mode === 'move') {
+      movePin(drag.pinX + x, drag.pinY + y, elapsed);
+    }
+    drag.lastY = event.clientY;
     drag.time = event.timeStamp;
   }
-  pin.addEventListener('pointermove', followPointer);
-  pin.addEventListener('pointerup', event => {
+  scene.addEventListener('pointermove', followPointer);
+  scene.addEventListener('pointerup', event => {
     if (!drag || event.pointerId !== drag.id) return;
     followPointer(event);
-    const tapped = !drag.moved;
+    const tap = !drag.mode, onPin = drag.onPin;
     cancelDrag();
-    if (tapped) tapRoll();
+    if (!tap) return;
+    if (onPin) tapRoll();
+    else {
+      const rect = scene.getBoundingClientRect();
+      drop(event.clientX - rect.left, event.clientY - rect.top);
+    }
   });
   function cancelDrag() {
     drag = null;
@@ -388,10 +405,10 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     stopMotionSound();
   }
   function cancelPointer(event) {
-    if (drag?.id === event.pointerId) cancelDrag();
+    if (drag && drag.id === event.pointerId) cancelDrag();
   }
-  pin.addEventListener('lostpointercapture', cancelPointer);
-  pin.addEventListener('pointercancel', cancelPointer);
+  scene.addEventListener('lostpointercapture', cancelPointer);
+  scene.addEventListener('pointercancel', cancelPointer);
   pin.addEventListener('click', event => { if (!event.detail) tapRoll(); });
   scene.addEventListener('wheel', event => {
     if (event.ctrlKey || event.metaKey || !event.deltaY || event.target.closest('.scene-control')) return;
@@ -402,8 +419,8 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     const unit = mode === 1 ? 16 : mode === 2 ? height : 1;
     const degrees = clamp(-event.deltaY * unit * .12, -45, 45);
     roll = null;
-    if (drag) drag.moved = true;
-    movePin(pinX, pinY, stepMs, false, pinAngle + degrees * Math.PI / 180);
+    if (drag) drag.mode = drag.onPin && !drag.touch ? 'move' : 'ignore';
+    movePin(pinX, pinY, stepMs, null, pinAngle + degrees * Math.PI / 180);
   }, { passive: false });
   pin.addEventListener('keydown', event => {
     const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -411,13 +428,8 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     event.preventDefault();
     roll = null;
     const [x, y] = directions[event.key];
-    if (event.shiftKey && x) movePin(pinX, pinY, stepMs, false, pinAngle + x * Math.PI / 15);
+    if (event.shiftKey && x) movePin(pinX, pinY, stepMs, null, pinAngle + x * Math.PI / 15);
     else movePin(pinX + x * 30, pinY + y * 30);
-  });
-  scene.addEventListener('click', event => {
-    if (event.target.closest('button, .phrase')) return;
-    const rect = scene.getBoundingClientRect();
-    drop(event.clientX - rect.left, event.clientY - rect.top);
   });
   scene.addEventListener('keydown', event => {
     if (event.target !== scene || ![' ', 'Enter'].includes(event.key)) return;
@@ -431,7 +443,7 @@ export function startScene({ scene, pin, itemsLayer, nextPhrase, playNote, makeD
     if (roll) {
       const t = clamp((timestamp - roll.start) / 440, 0, 1);
       const progress = 1 - (1 - t) ** 3;
-      movePin(roll.x + progress * roll.dx, roll.y + progress * roll.dy, elapsed, true);
+      movePin(roll.x + progress * roll.dx, roll.y + progress * roll.dy, elapsed, roll);
       if (t >= 1) { roll = null; stopMotionSound(); }
     }
     if (lastMotion !== null && timestamp - lastMotion > 100) stopMotionSound();

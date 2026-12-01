@@ -16,10 +16,10 @@
 </head>
 <body>
   <main id="scene" tabindex="0" aria-label="饺友闲谈-擀面杖" aria-describedby="instructions">
-    <p class="sr-only" id="instructions">点击空白处或按空格，落下评论词组或饺子。在画布上向上滑鼠标滚轮，擀面杖顺时针转；向下滑则逆时针转。用鼠标拖动擀面杖可以平移，单击让它滚出去。触屏上拖动手柄转向，拖动中部平移。滚过词组时外文散成单词、中文散成汉字。再次滚过单词，单词散成字母。选中擀面杖后按方向键移动，Shift 加左右方向键旋转，空格滚动。</p>
+    <p class="sr-only" id="instructions">点击空白处或按空格，落下评论词组或饺子。在画布上向上滑鼠标滚轮，擀面杖顺时针转；向下滑则逆时针转。用鼠标拖动擀面杖可以平移，单击让它滚出去。手机上可在空白处或杖身单指上下拖动，上拖顺时针转，下拖逆时针转。从杖身横向起拖可平移，轻点杖身可滚动。滚过词组时外文散成单词、中文散成汉字。再次滚过单词，单词散成字母。选中擀面杖后按方向键移动，Shift 加左右方向键旋转，空格滚动。</p>
     <div id="items"></div>
     <canvas id="models" aria-hidden="true"></canvas>
-    <button id="pin" type="button" draggable="false" title="滚轮向上顺时针、向下逆时针；拖动平移，点击滚动" aria-label="滚动擀面杖" aria-describedby="instructions">
+    <button id="pin" type="button" draggable="false" title="单指上拖顺时针，下拖逆时针。横拖杖身平移，轻点滚动。鼠标滚轮也可转向。" aria-label="滚动擀面杖" aria-describedby="instructions">
       <canvas id="pin-art" aria-hidden="true"></canvas>
     </button>
     <button id="beat" class="scene-control" type="button" aria-label="背景音乐" aria-pressed="false" title="开启背景音乐">
